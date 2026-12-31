@@ -42,6 +42,7 @@ export interface CommentItem {
   id: string;
   platform: Platform;
   type: 'commentaire' | 'message';
+  externalId?: string | null;
   author: string;
   handle: string;
   text: string;

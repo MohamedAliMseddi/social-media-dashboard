@@ -82,6 +82,7 @@ interface StoreContextValue {
   toggleChannelAutoReply: (platform: Platform) => void;
   updateChannelAutoReplyMessage: (platform: Platform, message: string) => void;
   syncChannel: (platform: Platform) => void;
+  syncLiveInbox: () => Promise<number>;
   // Reset
   resetDemoData: () => void;
 }
@@ -121,6 +122,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     (commentId: string, text: string) => {
       const trimmed = text.trim();
       if (!trimmed) return;
+
+      const target = state.comments.find((c) => c.id === commentId);
       setState((prev) => ({
         ...prev,
         comments: prev.comments.map((c) => {
@@ -140,9 +143,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         }),
       }));
-      pushToast('Réponse envoyée avec succès');
+
+      // If this message came from a real Meta/WhatsApp webhook, forward the reply to the API
+      if (target?.externalId && target.id.startsWith('meta-')) {
+        fetch('/api/meta/reply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            platform: target.platform,
+            externalId: target.externalId,
+            message: trimmed,
+          }),
+        })
+          .then(async (res) => {
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              pushToast(
+                err.error || 'Réponse enregistrée localement (API non configurée)',
+                'warning'
+              );
+            } else {
+              pushToast(`Réponse envoyée en direct sur ${target.platform}`);
+            }
+          })
+          .catch(() => {
+            pushToast('Réponse enregistrée localement', 'info');
+          });
+      } else {
+        pushToast('Réponse envoyée avec succès');
+      }
     },
-    [pushToast]
+    [pushToast, state.comments]
   );
 
   const updateCommentStatus = useCallback(
@@ -422,6 +453,38 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast]
   );
 
+  const syncLiveInbox = useCallback(async (): Promise<number> => {
+    try {
+      const res = await fetch('/api/inbox');
+      if (!res.ok) return 0;
+      const data = (await res.json()) as { items?: CommentItem[] };
+      const incoming = Array.isArray(data.items) ? data.items : [];
+      if (incoming.length === 0) return 0;
+
+      let addedCount = 0;
+      setState((prev) => {
+        const known = new Set(prev.comments.map((c) => c.id));
+        const fresh = incoming.filter((item) => !known.has(item.id));
+        addedCount = fresh.length;
+        if (fresh.length === 0) return prev;
+        return {
+          ...prev,
+          comments: [...fresh, ...prev.comments],
+        };
+      });
+      if (addedCount > 0) {
+        pushToast(`${addedCount} nouveau(x) message(s) synchronisé(s) depuis Meta`, 'info');
+      }
+      return addedCount;
+    } catch {
+      return 0;
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    syncLiveInbox();
+  }, [syncLiveInbox]);
+
   const resetDemoData = useCallback(() => {
     const fresh: PersistedState = {
       products: INITIAL_PRODUCTS,
@@ -460,6 +523,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         toggleChannelAutoReply,
         updateChannelAutoReplyMessage,
         syncChannel,
+        syncLiveInbox,
         resetDemoData,
       }}
     >
