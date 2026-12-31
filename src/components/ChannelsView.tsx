@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   RefreshCw,
   RotateCcw,
@@ -6,10 +6,23 @@ import {
   Clock,
   Users,
   Bot,
+  Copy,
+  Check,
+  Server,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { Platform } from '../types';
 import { formatNumber, formatRelativeTime } from '../utils/format';
 import { PlatformIcon } from './PlatformIcon';
+
+interface ApiHealth {
+  ok: boolean;
+  integrations: Record<Platform, boolean> & {
+    webhookVerifyConfigured?: boolean;
+    signatureVerificationEnabled?: boolean;
+  };
+  receivedEventsCount: number;
+}
 
 export const ChannelsView: React.FC = () => {
   const {
@@ -21,35 +34,94 @@ export const ChannelsView: React.FC = () => {
     updateChannelAutoReplyMessage,
     syncChannel,
     resetDemoData,
+    pushToast,
   } = useStore();
+  const [health, setHealth] = useState<ApiHealth | null>(null);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  const webhookUrl = `${window.location.origin}/api/webhooks/meta`;
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.ok) setHealth(data);
+      })
+      .catch(() => {
+        // Running frontend-only dev server without Express backend
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleCopyWebhook = () => {
+    navigator.clipboard?.writeText(webhookUrl);
+    setCopiedWebhook(true);
+    pushToast('URL du Webhook copiée');
+    setTimeout(() => setCopiedWebhook(false), 2000);
+  };
 
   return (
     <div className="space-y-5">
-      {/* Info banner */}
-      <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5" />
+      {/* Live Backend & Webhook Status */}
+      <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+              {health ? (
+                <Server className="w-5 h-5" />
+              ) : (
+                <ShieldCheck className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <p className="text-sm font-bold text-indigo-950">
+                {health
+                  ? 'Backend SocialHub actif (prêt pour les APIs officielles)'
+                  : 'Mode démonstration local (aucun backend détecté)'}
+              </p>
+              <p className="text-xs text-indigo-800/80 mt-0.5">
+                {health
+                  ? `Événements webhook reçus : ${health.receivedEventsCount} · Ajoute tes clés API dans Render → Environment Variables pour activer la synchronisation réelle.`
+                  : 'Les actions sont sauvegardées dans votre navigateur. Démarrez avec npm start pour activer les webhooks Meta.'}
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-sm font-bold text-indigo-950">
-              Comptes en mode démonstration (Local)
-            </p>
-            <p className="text-xs text-indigo-800/80 mt-0.5">
-              Toutes les actions sont simulées et enregistrées dans votre
-              navigateur. L&apos;architecture est prête pour brancher les APIs
-              officielles Meta Graph (Instagram/Facebook), TikTok Business et
-              WhatsApp Cloud API.
-            </p>
-          </div>
+          <button
+            onClick={resetDemoData}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Réinitialiser démo
+          </button>
         </div>
-        <button
-          onClick={resetDemoData}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shrink-0"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          Réinitialiser démo
-        </button>
+
+        <div className="bg-white/90 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-slate-500">
+              URL Webhook Meta (Facebook / Instagram / WhatsApp)
+            </p>
+            <p className="text-xs font-mono text-slate-900 truncate mt-0.5">
+              {webhookUrl}
+            </p>
+          </div>
+          <button
+            onClick={handleCopyWebhook}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0"
+          >
+            {copiedWebhook ? (
+              <>
+                <Check className="w-3.5 h-3.5" /> Copiée
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" /> Copier
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Channels grid */}
@@ -71,7 +143,7 @@ export const ChannelsView: React.FC = () => {
                     <PlatformIcon platform={ch.id} size={24} />
                   </div>
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-sm font-bold text-slate-900">
                         {ch.name}
                       </h3>
@@ -84,6 +156,19 @@ export const ChannelsView: React.FC = () => {
                       >
                         {ch.connected ? 'Connecté' : 'Déconnecté'}
                       </span>
+                      {health && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            health.integrations[ch.id]
+                              ? 'bg-indigo-50 text-indigo-700'
+                              : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {health.integrations[ch.id]
+                            ? 'API prête'
+                            : 'Clés API manquantes'}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">{ch.handle}</p>
                   </div>

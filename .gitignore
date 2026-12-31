@@ -10,6 +10,9 @@ dist-ssr/
 .env.*
 !.env.example
 
+# Runtime webhook events
+data/
+
 # Logs
 *.log
 npm-debug.log*
